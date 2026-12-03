@@ -139,6 +139,79 @@ class HeaderParsingTest < Minitest::Test
     assert_equal ["start"], stub.commands
   end
 
+  def test_start_answer_with_non_https_upload_url_fails_when_require_https_is_true
+    https_config = StartUploadConfig.new(
+      initial_url:   "https://example.com/upload",
+      stream:        StringIO.new("0123456789"),
+      upload_size:   10,
+      chunk_size:    4,
+      require_https: true
+    )
+
+    [
+      "http://127.0.0.1:8080/session",
+      "HTTP://127.0.0.1:8080/session",
+      "ftp://example.com/session",
+      "https:/no-host/session",
+      "//other.host/session",
+      "/relative/session",
+      " https://example.com/session",
+      "https://good.example/session, http://evil.example/session"
+    ].each do |bad_url|
+      resp = start_response nil, url: bad_url
+      decision = Rules.decide State.new(status: :starting), resp, https_config
+
+      assert_equal :response_fatal_bad_response, decision.shape, "url #{bad_url.inspect}"
+      assert_equal :fail_with_bad_response, decision.recipe, "url #{bad_url.inspect}"
+      assert_equal :error, decision.next_state.status, "url #{bad_url.inspect}"
+      assert_nil decision.next_state.upload_url, "url #{bad_url.inspect}"
+      assert_instance_of BadResponseError, decision.next_state.last_error
+      assert_includes decision.next_state.last_error.message, "Upload URL must be a valid https URL"
+      assert_nil decision.next_state.last_error.resume_handle
+      assert_nil Rules.resume_handle_from(decision.next_state)
+    end
+  end
+
+  def test_start_answer_with_missing_upload_url_does_not_claim_https_downgrade
+    https_config = StartUploadConfig.new(
+      initial_url:   "https://example.com/upload",
+      stream:        StringIO.new("0123456789"),
+      upload_size:   10,
+      chunk_size:    4,
+      require_https: true
+    )
+
+    decision = Rules.decide State.new(status: :starting), start_response(nil, url: nil), https_config
+    assert_equal :response_cat2, decision.shape
+    assert_equal :fail_with_bad_response, decision.recipe
+    refute_includes decision.next_state.last_error.message, "Upload URL must be a valid https URL"
+  end
+
+  def test_start_answer_with_uppercase_https_upload_url_is_accepted
+    https_config = StartUploadConfig.new(
+      initial_url:   "https://example.com/upload",
+      stream:        StringIO.new("0123456789"),
+      upload_size:   10,
+      chunk_size:    4,
+      require_https: true
+    )
+
+    resp = start_response nil, url: "HTTPS://other.example/session?Id=AbC"
+    decision = Rules.decide State.new(status: :starting), resp, https_config
+
+    assert_equal :response_active, decision.shape
+    assert_equal :begin_transmission, decision.recipe
+  end
+
+  def test_start_answer_with_http_upload_url_succeeds_when_require_https_is_false
+    resp = start_response nil, url: "http://127.0.0.1:9000/session"
+    decision = Rules.decide State.new(status: :starting), resp, @config
+
+    assert_equal :response_active, decision.shape
+    assert_equal :begin_transmission, decision.recipe
+    assert_equal "http://127.0.0.1:9000/session", decision.next_state.upload_url
+  end
+
   def test_missing_offset_re_queries_with_backoff_instead_of_realigning
     state = recovery_state offset: 4, recovery_offset: 4
     decision = Rules.decide state, query_response(nil), @config

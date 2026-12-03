@@ -15,6 +15,7 @@
 # limitations under the License.
 
 require "gapic/common/error"
+require "gapic/rest/uri_validation"
 require "gapic/rest/resumable_upload/errors"
 require "gapic/rest/resumable_upload/data_types"
 require "gapic/rest/resumable_upload/events"
@@ -356,8 +357,9 @@ module Gapic
         # @param event [Object] Input event
         # @param state_status [Symbol] Status of the state the event arrives in. Only HTTP responses use it; see
         #   {Rules.classify_http_response}.
+        # @param require_https [Boolean] Whether `:starting` requires an absolute `https://` upload URL
         # @return [Symbol] Canonical event shape
-        def self.shape_of event, state_status
+        def self.shape_of event, state_status, require_https: false
           case event
           when Event::StartUpload, Event::StartUpload.singleton_class
             :start_upload
@@ -372,7 +374,7 @@ module Gapic
           when Event::RequestFailed
             classify_request_failed event
           when Event::HttpResponse
-            classify_http_response event, state_status
+            classify_http_response event, state_status, require_https: require_https
           when Class
             classify_event_class event
           else
@@ -391,7 +393,8 @@ module Gapic
         # @return [Decision] Decision snapshot
         # @raise [InternalError] If {Rules.shape_of} or {Rules.route} produces an unlisted value
         def self.decide state, event, config
-          shape = shape_of event, state.status
+          require_https = config.respond_to?(:require_https) && config.require_https
+          shape = shape_of event, state.status, require_https: require_https
           unless SHAPES.include? shape
             raise InternalError, "Resumable upload internal error: shape_of returned unknown shape #{shape.inspect}"
           end
@@ -937,13 +940,15 @@ module Gapic
         #
         # @param state [State] Current state
         # @param event [Event::HttpResponse] Fatal or out-of-phase HTTP response
-        # @param _config [StartUploadConfig, ResumeUploadConfig] Session configuration
+        # @param config [StartUploadConfig, ResumeUploadConfig] Session configuration
         # @return [Array<State, Array<Object>>] Tuple of [next_state, instructions]
-        def self.fail_with_bad_response state, event, _config
+        def self.fail_with_bad_response state, event, config
           handle = resume_handle_from state
           action = STATE_DESCRIPTIONS[state.status] || "processing #{state.status}"
+          reason = downgraded_start_upload_url?(state, event, config) ? "Upload URL must be a valid https URL" : nil
           err = BadResponseError.from event, resume_handle: handle,
-                                      prefix: "Resumable upload failed while #{action}"
+                                      prefix: "Resumable upload failed while #{action}",
+                                      reason: reason
           next_state = state.with(
             status:           :error,
             in_flight_length: 0,
@@ -1080,14 +1085,14 @@ module Gapic
         #
         # @param response [Event::HttpResponse] Response event
         # @param state_status [Symbol] Status of the state the response arrives in
+        # @param require_https [Boolean] Whether `:starting` requires an absolute `https://` upload URL
         # @return [Symbol] Canonical response shape
-        def self.classify_http_response response, state_status
+        def self.classify_http_response response, state_status, require_https: false
           status_header = header_value(response.headers, "x-goog-upload-status")&.downcase
 
           case status_header
           when "active"
-            return classify_unsuccessful_status response.status unless response.status == 200
-            required_headers_present?(response, state_status) ? :response_active : :response_cat2
+            classify_active_response response, state_status, require_https
           when "final"
             response.status == 200 ? :response_final : :response_rejected
           when "cancelled"
@@ -1097,6 +1102,40 @@ module Gapic
           else
             :response_fatal_bad_response
           end
+        end
+
+        ##
+        # @private
+        # Classifies an HTTP response carrying `X-Goog-Upload-Status: active`.
+        #
+        # @param response [Event::HttpResponse] Response event
+        # @param state_status [Symbol] Status of the state the response arrives in
+        # @param require_https [Boolean] Whether `:starting` requires an absolute `https://` upload URL
+        # @return [Symbol] `:response_active`, `:response_cat2` or `:response_fatal_bad_response`
+        def self.classify_active_response response, state_status, require_https
+          return classify_unsuccessful_status response.status unless response.status == 200
+          return :response_cat2 unless required_headers_present? response, state_status
+
+          if state_status == :starting && require_https
+            upload_url = header_value response.headers, "x-goog-upload-url"
+            return :response_fatal_bad_response unless UriValidation.valid_https_url? upload_url
+          end
+
+          :response_active
+        end
+
+        ##
+        # @private
+        # Returns whether `event` is a `start` answer that only the `require_https` check keeps from being
+        # `:response_active`.
+        #
+        # @param state [State] Current state
+        # @param event [Event::HttpResponse] Received response
+        # @param config [StartUploadConfig, ResumeUploadConfig] Session configuration
+        # @return [Boolean]
+        def self.downgraded_start_upload_url? state, event, config
+          state.status == :starting && config.require_https &&
+            classify_http_response(event, :starting) == :response_active
         end
 
         ##

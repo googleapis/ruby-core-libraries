@@ -15,6 +15,7 @@
 require "googleauth"
 require "gapic/logging_concerns"
 require "gapic/rest/faraday_middleware"
+require "gapic/rest/uri_validation"
 require "gapic/universe_domain_concerns"
 require "faraday/retry"
 
@@ -92,6 +93,16 @@ module Gapic
         end
 
         yield @connection if block_given?
+
+        # Read after the block, which may replace the URL prefix.
+        @https_endpoint = @connection.url_prefix.scheme == "https"
+      end
+
+      ##
+      # @private
+      # @return [Boolean] Whether the configured endpoint uses HTTPS
+      def https_endpoint?
+        @https_endpoint
       end
 
       ##
@@ -222,6 +233,8 @@ module Gapic
       # @return [Faraday::Response]
       def base_make_http_request verb:, uri:, body:, params:, metadata:,
                                  timeout:, is_server_streaming: false
+        uri = UriValidation.validate_request_uri! uri if @https_endpoint
+
         if @numeric_enums && (!params.key?("$alt") || params["$alt"] == "json")
           params = params.merge({ "$alt" => "json;enum-encoding=int" })
         end
