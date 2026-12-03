@@ -94,6 +94,8 @@ module Gapic
       #     reports during initiation. A resumed run takes its chunk size from {ResumeUploadConfig}.
       # @!attribute [r] start_retry_policy
       #   @return [Gapic::Common::RetryPolicy, Hash, nil] Retry policy for session initiation
+      # @!attribute [r] require_https
+      #   @return [Boolean] Whether initiation requires the server's `X-Goog-Upload-URL` to use `https://`
       #
       StartUploadConfig = Data.define(
         *COMMON_MEMBERS,
@@ -101,7 +103,8 @@ module Gapic
         :initial_body,
         :initial_headers,
         :chunk_size,
-        :start_retry_policy
+        :start_retry_policy,
+        :require_https
       ) do
         ##
         # @private
@@ -121,6 +124,7 @@ module Gapic
         # @param control_plane_retry_policy [Gapic::Common::RetryPolicy, Hash, nil] Retry policy for control commands
         # @param data_plane_retry_policy [Gapic::Common::RetryPolicy, Hash, nil] Retry policy for data commands
         # @param on_progress [Proc, nil] Callback invoked as `->(progress)` with a {Progress} instance
+        # @param require_https [Boolean] Whether initiation requires the server's `X-Goog-Upload-URL` to use `https://`
         # @raise [ArgumentError] If required arguments are missing or invalid
         #
         def initialize initial_url:,
@@ -134,7 +138,8 @@ module Gapic
                        start_retry_policy: nil,
                        control_plane_retry_policy: nil,
                        data_plane_retry_policy: nil,
-                       on_progress: nil
+                       on_progress: nil,
+                       require_https: false
           raise ArgumentError, "initial_url is required" if initial_url.nil? || initial_url.to_s.strip.empty?
           raise ArgumentError, "stream is required" if stream.nil?
           reserved = (initial_headers || {}).keys.find do |key|
@@ -158,7 +163,8 @@ module Gapic
             start_retry_policy:         start_retry_policy,
             control_plane_retry_policy: control_plane_retry_policy,
             data_plane_retry_policy:    data_plane_retry_policy,
-            on_progress:                on_progress
+            on_progress:                on_progress,
+            require_https:              require_https
           )
         end
       end
