@@ -1,5 +1,11 @@
 # Release History
 
+### 1.6.2 (2026-12-04)
+
+#### Bug Fixes
+
+* freeze empty REST request body ([#102](https://github.com/googleapis/ruby-core-libraries/issues/102)) 
+
 ### 1.6.1 (2026-10-29)
 
 #### Documentation
