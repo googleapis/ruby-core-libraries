@@ -12,10 +12,11 @@
   "lockFileMaintenance": {
     "enabled": true,
     "automerge": false,
+    "updateNotScheduled": false,
     "schedule": [
-      "* * 4-5 * *"
+      "* 0-11 4 * *"
     ],
-    "rebaseWhen": "conflicted",
+    "rebaseWhen": "behind-base-branch",
     "prConcurrentLimit": 0
   },
   "packageRules": [
@@ -58,6 +59,19 @@
       ],
       "matchDepTypes": [
         "tool-constraint"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Hold minitest < 6 until migrated to minitest-mock",
+      "matchManagers": [
+        "bundler"
+      ],
+      "matchPackageNames": [
+        "minitest"
+      ],
+      "matchUpdateTypes": [
+        "major"
       ],
       "enabled": false
     }
