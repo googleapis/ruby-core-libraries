@@ -34,9 +34,14 @@ class ResumableUploadTest < Minitest::Test
   class ScriptedClientStub
     attr_reader :requests
 
-    def initialize responses = []
+    def initialize responses = [], https_endpoint: false
       @responses = responses.dup
       @requests = []
+      @https_endpoint = https_endpoint
+    end
+
+    def https_endpoint?
+      @https_endpoint
     end
 
     def make_post_request uri:, body:, params:, options:, method_name: nil
@@ -646,5 +651,241 @@ class ResumableUploadTest < Minitest::Test
 
     assert_equal ["ResumableUpload.start", "ResumableUpload.upload"],
                  @stub.requests.map { |request| request[:method_name] }
+  end
+
+  # ============================================================================
+  # 8. HTTPS scheme-downgrade protection
+  # ============================================================================
+
+  def test_start_rejects_http_upload_url_on_https_stub_without_reading_or_retrying
+    stub = ScriptedClientStub.new(
+      [initiation_response(url: "http://127.0.0.1:8080/session")],
+      https_endpoint: true
+    )
+    stream = WatchedStream.new "0123456789"
+    phases = []
+    predicate_calls = 0
+    permissive = {
+      initial_delay:   0.001,
+      max_delay:       0.001,
+      timeout:         0.05,
+      retry_predicate: lambda { |_e|
+        predicate_calls += 1
+        true
+      }
+    }
+    upload = build_upload stub:                    stub,
+                          start_retry_policy:      permissive,
+                          data_plane_retry_policy: permissive
+
+    error = assert_raises BadResponseError do
+      start_upload upload, stream: stream, upload_size: 10, on_progress: ->(p) { phases << p.phase }
+    end
+
+    assert_includes error.message, "Upload URL must be a valid https URL"
+    assert_nil error.resume_handle
+    refute upload.resumable?
+    assert_nil upload.resume_handle
+    assert_equal 0, stream.reads
+    assert_equal 0, stream.pos
+    assert_equal [:initiating], phases
+    assert_equal 1, stub.requests.size
+    assert_equal 0, predicate_calls
+  end
+
+  def test_start_rejects_http_initial_url_upfront_preserving_prior_handle_and_not_retrying
+    urls = [INITIAL_URL, "http://127.0.0.1:8080/initiate"]
+    stub = ScriptedClientStub.new(
+      [initiation_response, Faraday::ConnectionFailed.new("boom"), Faraday::ConnectionFailed.new("boom")],
+      https_endpoint: true
+    )
+    predicate_calls = 0
+    permissive_start = {
+      initial_delay:   0.001,
+      max_delay:       0.001,
+      timeout:         0.05,
+      retry_predicate: lambda { |_e|
+        predicate_calls += 1
+        true
+      }
+    }
+    upload = Gapic::ResumableUpload.new(
+      client_stub_proc:           -> { stub },
+      initial_request_proc:       -> { [urls.shift, INITIAL_BODY] },
+      response_type:              nil,
+      start_retry_policy:         permissive_start,
+      control_plane_retry_policy: NO_RETRY
+    )
+    assert_raises RequestFailedError do
+      start_upload upload, stream: StringIO.new("01"), upload_size: 2
+    end
+    saved_handle = upload.resume_handle
+    refute_nil saved_handle
+    requests_before = stub.requests.size
+
+    assert_raises ArgumentError do
+      start_upload upload, stream: StringIO.new("01"), upload_size: 2
+    end
+
+    assert_equal saved_handle, upload.resume_handle
+    assert_equal requests_before, stub.requests.size
+    assert_equal 0, predicate_calls
+    refute upload.running?
+  end
+
+  def test_start_allows_relative_initial_url_and_normalizes_uppercase_https_session_url
+    stub = ScriptedClientStub.new(
+      [initiation_response(url: "HTTPS://other.example/s?Id=AbC"), final_response],
+      https_endpoint: true
+    )
+    upload = build_upload stub: stub, initial_request: ["/resumable/upload/v1/files:upload", INITIAL_BODY]
+
+    result = start_upload upload, stream: StringIO.new("01"), upload_size: 2
+
+    assert_equal '{"text":"done"}', result
+    assert_equal "/resumable/upload/v1/files:upload", stub.requests[0][:uri]
+    assert_equal "https://other.example/s?Id=AbC", stub.requests[1][:uri]
+  end
+
+  def test_resume_rejects_http_and_relative_handles_upfront_preserving_prior_handle
+    stub = ScriptedClientStub.new(
+      [initiation_response, Faraday::ConnectionFailed.new("boom"), Faraday::ConnectionFailed.new("boom")],
+      https_endpoint: true
+    )
+    upload = build_upload stub: stub, control_plane_retry_policy: NO_RETRY
+    assert_raises RequestFailedError do
+      start_upload upload, stream: StringIO.new("01"), upload_size: 2
+    end
+    saved_handle = upload.resume_handle
+    refute_nil saved_handle
+    requests_before = stub.requests.size
+
+    ["http://127.0.0.1:8080/session", "/relative/session"].each do |bad_url|
+      error = assert_raises ArgumentError, "Expected resume to reject #{bad_url.inspect}" do
+        upload.resume stream: StringIO.new("01"), upload_size: 2,
+                      resume_handle: resume_handle_for(url: bad_url)
+      end
+      assert_includes error.message, "Upload URL must be a valid https URL"
+      assert_equal saved_handle, upload.resume_handle
+      assert_equal requests_before, stub.requests.size
+      refute upload.running?
+    end
+  end
+
+  def test_resume_normalizes_uppercase_https_handle_and_succeeds
+    stub = ScriptedClientStub.new short_resume_responses, https_endpoint: true
+    upload = build_upload stub: stub
+    handle = resume_handle_for url: "HTTPS://other.example/s?Id=AbC", chunk_size: 4
+
+    result = upload.resume stream: StringIO.new("01"), upload_size: 2, resume_handle: handle
+
+    assert_equal '{"text":"done"}', result
+    assert_equal "https://other.example/s?Id=AbC", config_of(upload).upload_url
+    assert_equal ["https://other.example/s?Id=AbC", "https://other.example/s?Id=AbC"],
+                 stub.requests.map { |req| req[:uri] }
+  end
+
+  def test_start_and_resume_allow_cross_host_https_on_https_stub
+    start_stub = ScriptedClientStub.new(
+      [initiation_response(url: "https://other.example/s"), final_response],
+      https_endpoint: true
+    )
+    upload = build_upload stub: start_stub
+    assert_equal '{"text":"done"}', start_upload(upload, stream: StringIO.new("01"), upload_size: 2)
+    assert_equal "https://other.example/s", start_stub.requests[1][:uri]
+
+    resume_stub = ScriptedClientStub.new short_resume_responses, https_endpoint: true
+    resumed = build_upload stub: resume_stub
+    handle = resume_handle_for url: "https://other.example/s", chunk_size: 4
+    assert_equal '{"text":"done"}', resumed.resume(stream: StringIO.new("01"), upload_size: 2, resume_handle: handle)
+    assert_equal "https://other.example/s", resume_stub.requests.first[:uri]
+  end
+
+  def test_start_and_resume_allow_http_on_http_emulator_stub
+    emulator_stub = ScriptedClientStub.new(
+      [initiation_response(url: "http://127.0.0.1:9000/s"), final_response],
+      https_endpoint: false
+    )
+    upload = build_upload stub: emulator_stub, initial_request: ["http://127.0.0.1:9000/upload", INITIAL_BODY]
+    assert_equal '{"text":"done"}', start_upload(upload, stream: StringIO.new("01"), upload_size: 2)
+    assert_equal "http://127.0.0.1:9000/s", emulator_stub.requests[1][:uri]
+
+    resume_stub = ScriptedClientStub.new short_resume_responses, https_endpoint: false
+    resumed = build_upload stub: resume_stub
+    handle = resume_handle_for url: "http://127.0.0.1:9000/s", chunk_size: 4
+    assert_equal '{"text":"done"}', resumed.resume(stream: StringIO.new("01"), upload_size: 2, resume_handle: handle)
+    assert_equal "http://127.0.0.1:9000/s", resume_stub.requests.first[:uri]
+  end
+
+  def test_start_rejects_http_upload_url_with_real_https_client_stub
+    seen_commands = []
+    client_stub = Gapic::Rest::ClientStub.new endpoint: "https://uploads.example.test",
+                                              credentials: :dummy_credentials,
+                                              raise_faraday_errors: false,
+                                              logger: nil do |conn|
+      conn.adapter :test do |stubs|
+        stubs.post "/upload/v1/files" do |env|
+          seen_commands << env.request_headers["X-Goog-Upload-Command"]
+          [200, { "X-Goog-Upload-Status" => "active", "X-Goog-Upload-URL" => "http://127.0.0.1:8080/session" }, ""]
+        end
+      end
+    end
+
+    upload = Gapic::ResumableUpload.new client_stub_proc:     -> { client_stub },
+                                        initial_request_proc: -> { ["/upload/v1/files", "{}"] },
+                                        response_type:        nil
+    stream = WatchedStream.new "0123456789"
+
+    error = assert_raises BadResponseError do
+      upload.start stream: stream, upload_size: 10
+    end
+
+    assert_includes error.message, "Upload URL must be a valid https URL"
+    assert_nil error.resume_handle
+    refute upload.resumable?
+    assert_equal 0, stream.reads
+    assert_equal ["start"], seen_commands
+  end
+
+  def test_start_rejects_duplicate_upload_url_header_in_rules_without_reading_stream
+    stub = ScriptedClientStub.new(
+      [initiation_response(url: "https://good.example/s, http://evil.example/s")],
+      https_endpoint: true
+    )
+    stream = WatchedStream.new "0123456789"
+    upload = build_upload stub: stub
+
+    error = assert_raises BadResponseError do
+      start_upload upload, stream: stream, upload_size: 10
+    end
+
+    assert_includes error.message, "Upload URL must be a valid https URL"
+    assert_nil error.resume_handle
+    refute upload.resumable?
+    assert_equal 0, stream.reads
+    assert_equal 1, stub.requests.size
+  end
+
+  def test_resume_with_blank_handle_upload_url_on_https_stub_reports_required_error
+    stub = ScriptedClientStub.new(
+      [initiation_response, Faraday::ConnectionFailed.new("boom"), Faraday::ConnectionFailed.new("boom")],
+      https_endpoint: true
+    )
+    upload = build_upload stub: stub, control_plane_retry_policy: NO_RETRY
+    assert_raises RequestFailedError do
+      start_upload upload, stream: StringIO.new("01"), upload_size: 2
+    end
+    saved_handle = upload.resume_handle
+    requests_before = stub.requests.size
+
+    [nil, "", "   "].each do |blank_url|
+      error = assert_raises ArgumentError, "Expected resume to reject #{blank_url.inspect}" do
+        upload.resume stream: StringIO.new("01"), upload_size: 2,
+                      resume_handle: resume_handle_for(url: blank_url)
+      end
+      assert_equal "upload_url is required", error.message
+      assert_equal saved_handle, upload.resume_handle
+      assert_equal requests_before, stub.requests.size
+    end
   end
 end

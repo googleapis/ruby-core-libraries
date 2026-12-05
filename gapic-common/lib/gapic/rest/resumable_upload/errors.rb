@@ -364,10 +364,12 @@ module Gapic
         # @param resume_handle [Gapic::Rest::ResumableUpload::ResumeHandle, nil] Optional resume handle
         # @param prefix [String] Leading clause of the error message, used to name the protocol phase the
         #   response arrived in
+        # @param reason [String, nil] Optional detail appended to the message before any resume-handle suffix
         # @return [BadResponseError]
-        def self.from event, response_body: nil, resume_handle: nil, prefix: "Resumable upload failed"
+        def self.from event, response_body: nil, resume_handle: nil, prefix: "Resumable upload failed", reason: nil
           body = response_body || (event.respond_to?(:body) ? event.body : nil)
           message, status_code, status, details, headers = ErrorBuilder.build_attributes event, prefix: prefix
+          message = "#{message}: #{reason}" if reason && !reason.empty?
           new message, status_code, status: status, details: details, headers: headers,
               response_body: body, resume_handle: resume_handle
         end

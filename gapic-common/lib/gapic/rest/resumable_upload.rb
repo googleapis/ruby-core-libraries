@@ -14,6 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+require "gapic/rest/uri_validation"
 require "gapic/rest/resumable_upload/errors"
 require "gapic/rest/resumable_upload/data_types"
 require "gapic/rest/resumable_upload/events"
