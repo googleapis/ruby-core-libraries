@@ -1,5 +1,11 @@
 # Release History
 
+### 1.6.3 (2026-12-08)
+
+#### Bug Fixes
+
+* reject non-https scheme downgrades on https endpoints ([#107](https://github.com/googleapis/ruby-core-libraries/issues/107)) 
+
 ### 1.6.2 (2026-12-04)
 
 #### Bug Fixes
