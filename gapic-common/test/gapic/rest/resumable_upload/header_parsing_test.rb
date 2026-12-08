@@ -153,10 +153,15 @@ class HeaderParsingTest < Minitest::Test
       "HTTP://127.0.0.1:8080/session",
       "ftp://example.com/session",
       "https:/no-host/session",
+      "https://:443/",
+      "https://[invalid",
       "//other.host/session",
       "/relative/session",
       " https://example.com/session",
-      "https://good.example/session, http://evil.example/session"
+      "https://good.example/s?a=1\r\nb=2",
+      "https://good.example/session, http://evil.example/session",
+      "https://other.host/café",
+      "https://other.host/u".encode(Encoding::UTF_16LE)
     ].each do |bad_url|
       resp = start_response nil, url: bad_url
       decision = Rules.decide State.new(status: :starting), resp, https_config
@@ -196,11 +201,13 @@ class HeaderParsingTest < Minitest::Test
       require_https: true
     )
 
-    resp = start_response nil, url: "HTTPS://other.example/session?Id=AbC"
-    decision = Rules.decide State.new(status: :starting), resp, https_config
+    ["HTTPS://other.example/session?Id=AbC", "https://[::1]:8443/u"].each do |url|
+      resp = start_response nil, url: url
+      decision = Rules.decide State.new(status: :starting), resp, https_config
 
-    assert_equal :response_active, decision.shape
-    assert_equal :begin_transmission, decision.recipe
+      assert_equal :response_active, decision.shape, "url #{url.inspect}"
+      assert_equal :begin_transmission, decision.recipe, "url #{url.inspect}"
+    end
   end
 
   def test_start_answer_with_http_upload_url_succeeds_when_require_https_is_false

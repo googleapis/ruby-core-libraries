@@ -14,8 +14,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+require "uri"
 require "gapic/common/error"
-require "gapic/rest/uri_validation"
 require "gapic/rest/resumable_upload/errors"
 require "gapic/rest/resumable_upload/data_types"
 require "gapic/rest/resumable_upload/events"
@@ -1118,10 +1118,27 @@ module Gapic
 
           if state_status == :starting && require_https
             upload_url = header_value response.headers, "x-goog-upload-url"
-            return :response_fatal_bad_response unless UriValidation.valid_https_url? upload_url
+            return :response_fatal_bad_response unless valid_https_url? upload_url
           end
 
           :response_active
+        end
+
+        ##
+        # @private
+        # Returns whether `uri` is an absolute `https://` URL with a non-empty host and no whitespace or
+        # control characters.
+        #
+        # @param uri [String, URI, nil] Candidate URL
+        # @return [Boolean]
+        def self.valid_https_url? uri
+          uri_str = uri.to_s
+          parsed = ::URI::RFC3986_PARSER.parse uri_str
+          return false unless parsed.is_a?(::URI::HTTPS) && !parsed.host.to_s.empty?
+
+          !uri_str.match?(/[\x00-\x20\x7f]/)
+        rescue ::URI::Error
+          false
         end
 
         ##

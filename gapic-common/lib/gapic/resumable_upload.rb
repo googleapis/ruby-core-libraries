@@ -15,7 +15,6 @@
 # limitations under the License.
 
 require "gapic/rest/resumable_upload"
-require "gapic/rest/uri_validation"
 
 module Gapic
   ##
@@ -201,8 +200,8 @@ module Gapic
     #   instance. Runs synchronously on the upload thread and must not block; an exception raised inside it
     #   aborts the run and propagates out of this method.
     # @return [Object] The final response decoded into the handle's response type.
-    # @raise [ArgumentError] If the call metadata sets a reserved `X-Goog-Upload-*` protocol header, if the
-    #   client cannot perform REST calls, or if the initiation URL uses a non-`https` scheme on an `https` endpoint
+    # @raise [ArgumentError] If the call metadata sets a reserved `X-Goog-Upload-*` protocol header or if the
+    #   client cannot perform REST calls
     # @raise [Gapic::Rest::ResumableUpload::SessionStateError] If a run is already in progress
     # @raise [Gapic::Rest::ResumableUpload::RequestFailedError] If a transport error, timeout, or retry
     #   exhaustion occurs
@@ -228,7 +227,6 @@ module Gapic
         initial_url, initial_body = @initial_request_proc.call
         # Stand-in stubs in generated tests may predate `ClientStub#https_endpoint?`.
         require_https = client_stub.respond_to?(:https_endpoint?) && client_stub.https_endpoint?
-        initial_url = ::Gapic::Rest::UriValidation.validate_request_uri! initial_url if require_https
         config = ::Gapic::Rest::ResumableUpload::StartUploadConfig.new(
           initial_url:        initial_url,
           initial_body:       initial_body,
@@ -298,8 +296,9 @@ module Gapic
         client_stub = @client_stub_proc.call
         # A blank URL is left for `ResumeUploadConfig` to report.
         if !handle.upload_url.to_s.strip.empty? &&
-           client_stub.respond_to?(:https_endpoint?) && client_stub.https_endpoint?
-          ::Gapic::Rest::UriValidation.validate_https_url! handle.upload_url
+           client_stub.respond_to?(:https_endpoint?) && client_stub.https_endpoint? &&
+           !::Gapic::Rest::ResumableUpload::Rules.valid_https_url?(handle.upload_url)
+          raise ::ArgumentError, "Upload URL must be a valid https URL"
         end
         config = ::Gapic::Rest::ResumableUpload::ResumeUploadConfig.new(
           upload_url: handle.upload_url,

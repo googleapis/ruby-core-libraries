@@ -222,8 +222,15 @@ class ClientStubTest < ClientStubTestBase
       "http:/evil.example/v1/items",
       "http:opaque",
       "ftp://example.com/file",
+      "custom://example.com/s",
       "//other.host/v1/items",
       " https://other.host/v1/items",
+      "https:/evil.example/s",
+      "https://:443/",
+      "https://[invalid",
+      "https://other.host/u?a=1\r\nb=2",
+      "https://other.host/\xFF".b.force_encoding(Encoding::UTF_8),
+      "https://other.host/u".encode(Encoding::UTF_16LE),
       URI("http://127.0.0.1:8080/v1/items")
     ]
 
@@ -240,7 +247,7 @@ class ClientStubTest < ClientStubTestBase
   end
 
   def test_https_stub_allows_relative_paths_including_aip_custom_methods
-    ["/v1/items", "files:upload"].each do |uri|
+    [nil, "", "/v1/items", "v1/files:upload", "files:upload"].each do |uri|
       client_stub = make_client_stub
       expected_req = FakeRequest.default
       mock = expect_connection client_stub, :post, uri, expected_req
@@ -252,7 +259,9 @@ class ClientStubTest < ClientStubTestBase
   def test_https_stub_allows_cross_host_https_and_normalizes_uppercase_scheme
     [
       ["https://other.host/v1/items", "https://other.host/v1/items"],
-      ["HTTPS://other.host/v1/items?Id=AbC", "https://other.host/v1/items?Id=AbC"]
+      ["HTTPS://other.host/v1/items?Id=AbC", "https://other.host/v1/items?Id=AbC"],
+      ["https://[::1]:8443/u", "https://[::1]:8443/u"],
+      [URI("https://other.host/v1/items"), "https://other.host/v1/items"]
     ].each do |input_uri, expected_uri|
       client_stub = make_client_stub
       expected_req = FakeRequest.default

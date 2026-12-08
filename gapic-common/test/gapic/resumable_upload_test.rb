@@ -693,46 +693,6 @@ class ResumableUploadTest < Minitest::Test
     assert_equal 0, predicate_calls
   end
 
-  def test_start_rejects_http_initial_url_upfront_preserving_prior_handle_and_not_retrying
-    urls = [INITIAL_URL, "http://127.0.0.1:8080/initiate"]
-    stub = ScriptedClientStub.new(
-      [initiation_response, Faraday::ConnectionFailed.new("boom"), Faraday::ConnectionFailed.new("boom")],
-      https_endpoint: true
-    )
-    predicate_calls = 0
-    permissive_start = {
-      initial_delay:   0.001,
-      max_delay:       0.001,
-      timeout:         0.05,
-      retry_predicate: lambda { |_e|
-        predicate_calls += 1
-        true
-      }
-    }
-    upload = Gapic::ResumableUpload.new(
-      client_stub_proc:           -> { stub },
-      initial_request_proc:       -> { [urls.shift, INITIAL_BODY] },
-      response_type:              nil,
-      start_retry_policy:         permissive_start,
-      control_plane_retry_policy: NO_RETRY
-    )
-    assert_raises RequestFailedError do
-      start_upload upload, stream: StringIO.new("01"), upload_size: 2
-    end
-    saved_handle = upload.resume_handle
-    refute_nil saved_handle
-    requests_before = stub.requests.size
-
-    assert_raises ArgumentError do
-      start_upload upload, stream: StringIO.new("01"), upload_size: 2
-    end
-
-    assert_equal saved_handle, upload.resume_handle
-    assert_equal requests_before, stub.requests.size
-    assert_equal 0, predicate_calls
-    refute upload.running?
-  end
-
   def test_resume_rejects_http_and_relative_handles_upfront_preserving_prior_handle
     stub = ScriptedClientStub.new(
       [initiation_response, Faraday::ConnectionFailed.new("boom"), Faraday::ConnectionFailed.new("boom")],
