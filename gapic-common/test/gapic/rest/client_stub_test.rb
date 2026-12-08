@@ -214,4 +214,95 @@ class ClientStubTest < ClientStubTestBase
     refute_nil debug_entry
     assert_equal "<10 bytes, first 32: #{expected_prefix}>", debug_entry.message.fields["request"]
   end
+
+  def test_https_stub_rejects_downgrade_uris_without_calling_faraday
+    downgrade_uris = [
+      "http://127.0.0.1:8080/v1/items",
+      "HTTP://127.0.0.1:8080/v1/items",
+      "http:/evil.example/v1/items",
+      "http:opaque",
+      "ftp://example.com/file",
+      "custom://example.com/s",
+      "//other.host/v1/items",
+      " https://other.host/v1/items",
+      "https:/evil.example/s",
+      "https://:443/",
+      "https://[invalid",
+      "https://other.host/u?a=1\r\nb=2",
+      "https://other.host/\xFF".b.force_encoding(Encoding::UTF_8),
+      "https://other.host/u".encode(Encoding::UTF_16LE),
+      URI("http://127.0.0.1:8080/v1/items")
+    ]
+
+    downgrade_uris.each do |uri|
+      client_stub = make_client_stub
+      mock = ::Minitest::Mock.new
+      client_stub.instance_variable_set :@connection, mock
+
+      assert_raises ArgumentError, "Expected https stub to reject #{uri.inspect}" do
+        client_stub.make_get_request uri: uri
+      end
+      mock.verify
+    end
+  end
+
+  def test_https_stub_allows_relative_paths_including_aip_custom_methods
+    [nil, "", "/v1/items", "v1/files:upload", "files:upload"].each do |uri|
+      client_stub = make_client_stub
+      expected_req = FakeRequest.default
+      mock = expect_connection client_stub, :post, uri, expected_req
+      client_stub.make_post_request uri: uri
+      mock.verify
+    end
+  end
+
+  def test_https_stub_allows_cross_host_https_and_normalizes_uppercase_scheme
+    [
+      ["https://other.host/v1/items", "https://other.host/v1/items"],
+      ["HTTPS://other.host/v1/items?Id=AbC", "https://other.host/v1/items?Id=AbC"],
+      ["https://[::1]:8443/u", "https://[::1]:8443/u"],
+      [URI("https://other.host/v1/items"), "https://other.host/v1/items"]
+    ].each do |input_uri, expected_uri|
+      client_stub = make_client_stub
+      expected_req = FakeRequest.default
+      mock = expect_connection client_stub, :get, expected_uri, expected_req
+      client_stub.make_get_request uri: input_uri
+      mock.verify
+    end
+  end
+
+  def test_http_emulator_stub_allows_http_requests
+    client_stub = ::Gapic::Rest::ClientStub.new endpoint: "http://127.0.0.1:9000",
+                                                credentials: :dummy_credentials
+    refute client_stub.https_endpoint?
+
+    expected_req = FakeRequest.default
+    mock = expect_connection client_stub, :post, "http://127.0.0.1:9000/upload", expected_req
+    client_stub.make_post_request uri: "http://127.0.0.1:9000/upload"
+    mock.verify
+  end
+
+  def test_initialize_respects_url_prefix_mutations_in_yield_block
+    downgraded_stub = ::Gapic::Rest::ClientStub.new endpoint: "https://google.example.com",
+                                                    credentials: :dummy_credentials do |conn|
+      conn.url_prefix = "http://127.0.0.1:9000"
+    end
+    refute downgraded_stub.https_endpoint?
+    expected_req = FakeRequest.default
+    mock = expect_connection downgraded_stub, :get, "http://127.0.0.1:9000/v1/items", expected_req
+    downgraded_stub.make_get_request uri: "http://127.0.0.1:9000/v1/items"
+    mock.verify
+
+    upgraded_stub = ::Gapic::Rest::ClientStub.new endpoint: "http://127.0.0.1:9000",
+                                                  credentials: :dummy_credentials do |conn|
+      conn.url_prefix = "https://google.example.com"
+    end
+    assert upgraded_stub.https_endpoint?
+    strict_mock = ::Minitest::Mock.new
+    upgraded_stub.instance_variable_set :@connection, strict_mock
+    assert_raises ArgumentError do
+      upgraded_stub.make_get_request uri: "http://127.0.0.1:9000/v1/items"
+    end
+    strict_mock.verify
+  end
 end

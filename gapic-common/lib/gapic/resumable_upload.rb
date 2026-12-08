@@ -200,7 +200,7 @@ module Gapic
     #   instance. Runs synchronously on the upload thread and must not block; an exception raised inside it
     #   aborts the run and propagates out of this method.
     # @return [Object] The final response decoded into the handle's response type.
-    # @raise [ArgumentError] If the call metadata sets a reserved `X-Goog-Upload-*` protocol header, or if the
+    # @raise [ArgumentError] If the call metadata sets a reserved `X-Goog-Upload-*` protocol header or if the
     #   client cannot perform REST calls
     # @raise [Gapic::Rest::ResumableUpload::SessionStateError] If a run is already in progress
     # @raise [Gapic::Rest::ResumableUpload::RequestFailedError] If a transport error, timeout, or retry
@@ -225,12 +225,15 @@ module Gapic
       execute_run do
         client_stub = @client_stub_proc.call
         initial_url, initial_body = @initial_request_proc.call
+        # Stand-in stubs in generated tests may predate `ClientStub#https_endpoint?`.
+        require_https = client_stub.respond_to?(:https_endpoint?) && client_stub.https_endpoint?
         config = ::Gapic::Rest::ResumableUpload::StartUploadConfig.new(
           initial_url:        initial_url,
           initial_body:       initial_body,
           initial_headers:    @initial_headers,
           chunk_size:         chunk_size,
           start_retry_policy: @start_retry_policy,
+          require_https:      require_https,
           **run_config_args(stream: stream, content_type: content_type, upload_size: upload_size,
                             upload_timeout: upload_timeout, on_progress: on_progress)
         )
@@ -264,8 +267,9 @@ module Gapic
     # @param on_progress [Proc, nil] Called as `->(progress)` with a {Gapic::Rest::ResumableUpload::Progress}
     #   instance. Runs synchronously on the upload thread and must not block.
     # @return [Object] The final response decoded into the handle's response type.
-    # @raise [ArgumentError] If there is no upload to resume, if the stream is not positioned at byte 0, or if
-    #   the client cannot perform REST calls
+    # @raise [ArgumentError] If there is no upload to resume, if the stream is not positioned at byte 0, if
+    #   the client cannot perform REST calls, or if the resume handle's upload URL does not use `https` on an
+    #   `https` endpoint
     # @raise [Gapic::Rest::ResumableUpload::SessionStateError] If a run is already in progress
     # @raise [Gapic::Rest::ResumableUpload::RequestFailedError] If a transport error, timeout, or retry
     #   exhaustion occurs
@@ -290,6 +294,12 @@ module Gapic
         verify_stream_at_origin stream
         handle = resolve_resume_handle resume_handle
         client_stub = @client_stub_proc.call
+        # A blank URL is left for `ResumeUploadConfig` to report.
+        if !handle.upload_url.to_s.strip.empty? &&
+           client_stub.respond_to?(:https_endpoint?) && client_stub.https_endpoint? &&
+           !::Gapic::Rest::ResumableUpload::Rules.valid_https_url?(handle.upload_url)
+          raise ::ArgumentError, "Upload URL must be a valid https URL"
+        end
         config = ::Gapic::Rest::ResumableUpload::ResumeUploadConfig.new(
           upload_url: handle.upload_url,
           chunk_size: handle.chunk_size,

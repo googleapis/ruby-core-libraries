@@ -520,4 +520,19 @@ class RulesErrorTest < Minitest::Test
     assert_nil err_without_handle.resume_handle
     assert_equal "Underlying Faraday error", err_without_handle.message
   end
+
+  def test_bad_response_error_from_with_reason_and_resume_handle
+    event = Event::HttpResponse.new status: 200, headers: { "x-goog-upload-status" => "active" }, body: ""
+    handle = ResumeHandle.new upload_url: "https://upload.example.com/session", chunk_size: 256
+
+    err_with_handle = BadResponseError.from event, resume_handle: handle,
+                                            reason: "Upload URL must be a valid https URL"
+    assert_equal "Resumable upload failed with HTTP 200 OK (X-Goog-Upload-Status: 'active'): " \
+                 "Upload URL must be a valid https URL#{HasResumeHandle::RESUMABLE_SUFFIX}",
+                 err_with_handle.message
+
+    err_nil_reason = BadResponseError.from event, reason: nil
+    assert_equal "Resumable upload failed with HTTP 200 OK (X-Goog-Upload-Status: 'active')",
+                 err_nil_reason.message
+  end
 end

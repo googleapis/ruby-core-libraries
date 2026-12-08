@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+require "uri"
 require "googleauth"
 require "gapic/logging_concerns"
 require "gapic/rest/faraday_middleware"
@@ -92,6 +93,16 @@ module Gapic
         end
 
         yield @connection if block_given?
+
+        # Read after the block, which may replace the URL prefix.
+        @https_endpoint = @connection.url_prefix.scheme == "https"
+      end
+
+      ##
+      # @private
+      # @return [Boolean] Whether the configured endpoint uses HTTPS
+      def https_endpoint?
+        @https_endpoint
       end
 
       ##
@@ -222,6 +233,8 @@ module Gapic
       # @return [Faraday::Response]
       def base_make_http_request verb:, uri:, body:, params:, metadata:,
                                  timeout:, is_server_streaming: false
+        uri = validate_request_uri! uri if @https_endpoint
+
         if @numeric_enums && (!params.key?("$alt") || params["$alt"] == "json")
           params = params.merge({ "$alt" => "json;enum-encoding=int" })
         end
@@ -275,6 +288,31 @@ module Gapic
         return true if timeout.nil?
 
         timeout.positive?
+      end
+
+      ##
+      # Validates a request URI for an `https://` endpoint, permitting relative RPC paths
+      # (including AIP custom methods such as `"files:upload"`) and valid `https://` URLs
+      # while rejecting non-`https` schemes, protocol-relative URLs, and malformed URIs.
+      #
+      # @param uri [String, URI, nil] Request URI
+      # @return [String, URI, nil] `uri`, or the normalized string if it is an `https://` URL
+      # @raise [ArgumentError] If `uri` would downgrade or misroute an `https://` request
+      def validate_request_uri! uri
+        return uri if uri.nil?
+
+        uri_str = uri.to_s
+        parsed = ::URI::RFC3986_PARSER.parse uri_str
+        relative = parsed.scheme.nil? || (parsed.instance_of?(::URI::Generic) && !parsed.opaque.nil?)
+        return uri if relative && parsed.host.nil?
+
+        if parsed.is_a?(::URI::HTTPS) && !parsed.host.to_s.empty? && !uri_str.match?(/[\x00-\x20\x7f]/)
+          return parsed.to_s
+        end
+
+        raise ::ArgumentError, "Refusing to send a request for an https endpoint to an invalid or non-https URI"
+      rescue ::URI::Error
+        raise ::ArgumentError, "Refusing to send a request for an https endpoint to an invalid or non-https URI"
       end
 
       def log_request method_name, request_id, try_number, body, metadata
