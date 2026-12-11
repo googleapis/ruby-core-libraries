@@ -110,7 +110,7 @@ class PrivateMethodParentConfig
   end
 
   def universe_domain
-    "public.tpc.example"
+    "public.universe.example"
   end
 
   private
@@ -139,7 +139,7 @@ class TransparentParentConfigTest < Minitest::Spec
       c.add_field! :custom_opt,      "wrapper custom", match: String
     end
 
-    @wrapper_config.endpoint        = "custom.tpc.example"
+    @wrapper_config.endpoint        = "custom.universe.example"
     @wrapper_config.credentials     = "fake-creds"
     @wrapper_config.scope           = ["https://www.googleapis.com/auth/cloud-platform"]
     @wrapper_config.lib_name        = "my-app"
@@ -149,7 +149,7 @@ class TransparentParentConfigTest < Minitest::Spec
     @wrapper_config.metadata        = { "x-custom" => "value" }
     @wrapper_config.retry_policy    = { initial_delay: 1.0 }
     @wrapper_config.quota_project   = "qp-123"
-    @wrapper_config.universe_domain = "tpc.example"
+    @wrapper_config.universe_domain = "myuniverse.example"
 
     @v1_config = Gapic::Rest::HttpBindingOverrideConfiguration.new @wrapper_config
     @v1_config.bindings_override = { "google.cloud.location.Locations.ListLocations" => [:binding] }
@@ -160,7 +160,7 @@ class TransparentParentConfigTest < Minitest::Spec
 
   def test_inherits_all_11_standard_wrapper_attrs_3_layer_and_4_layer
     [@client_class_config, @client_instance_config].each do |config|
-      assert_equal "custom.tpc.example", config.endpoint
+      assert_equal "custom.universe.example", config.endpoint
       assert_equal "fake-creds", config.credentials
       assert_equal ["https://www.googleapis.com/auth/cloud-platform"], config.scope
       assert_equal "my-app", config.lib_name
@@ -170,7 +170,7 @@ class TransparentParentConfigTest < Minitest::Spec
       assert_equal({ "x-custom" => "value" }, config.metadata)
       assert_equal({ initial_delay: 1.0 }, config.retry_policy)
       assert_equal "qp-123", config.quota_project
-      assert_equal "tpc.example", config.universe_domain
+      assert_equal "myuniverse.example", config.universe_domain
     end
   end
 
@@ -181,7 +181,7 @@ class TransparentParentConfigTest < Minitest::Spec
     inst_cfg = TransparentParentClientConfig.new class_cfg
 
     [class_cfg, inst_cfg].each do |config|
-      assert_equal "custom.tpc.example", config.endpoint
+      assert_equal "custom.universe.example", config.endpoint
       assert_equal "fake-creds", config.credentials
       assert_equal ["https://www.googleapis.com/auth/cloud-platform"], config.scope
       assert_equal "my-app", config.lib_name
@@ -191,7 +191,7 @@ class TransparentParentConfigTest < Minitest::Spec
       assert_equal({ "x-custom" => "value" }, config.metadata)
       assert_equal({ initial_delay: 1.0 }, config.retry_policy)
       assert_equal "qp-123", config.quota_project
-      assert_equal "tpc.example", config.universe_domain
+      assert_equal "myuniverse.example", config.universe_domain
       assert_equal({ "google.cloud.location.Locations.ListLocations" => [:legacy_binding] }, config.bindings_override)
       assert_equal :default, config.logger
       assert_equal "client default", config.custom_opt
@@ -238,20 +238,20 @@ class TransparentParentConfigTest < Minitest::Spec
   end
 
   def test_override_nil_reset_and_dynamic_wrapper_updates
-    assert_equal "tpc.example", @client_instance_config.universe_domain
+    assert_equal "myuniverse.example", @client_instance_config.universe_domain
 
     @client_instance_config.universe_domain = "override.example"
     assert_equal "override.example", @client_instance_config.universe_domain
 
     @client_instance_config.universe_domain = nil
-    assert_equal "tpc.example", @client_instance_config.universe_domain
+    assert_equal "myuniverse.example", @client_instance_config.universe_domain
 
     @client_class_config.universe_domain = "class.example"
     assert_equal "class.example", @client_class_config.universe_domain
 
     @client_class_config.universe_domain = nil
-    @wrapper_config.universe_domain = "updated.tpc.example"
-    assert_equal "updated.tpc.example", @client_instance_config.universe_domain
+    @wrapper_config.universe_domain = "updated.universe.example"
+    assert_equal "updated.universe.example", @client_instance_config.universe_domain
   end
 
   def test_non_nil_default_preserved_when_wrapper_returns_nil_and_false_is_preserved
@@ -277,8 +277,8 @@ class TransparentParentConfigTest < Minitest::Spec
       assert_equal false, inst_cfg.credentials
 
       # Setting wrapper endpoint overrides the default; resetting back to nil restores it
-      unset_wrapper.endpoint = "kms.tpc.example"
-      assert_equal "kms.tpc.example", inst_cfg.endpoint
+      unset_wrapper.endpoint = "kms.universe.example"
+      assert_equal "kms.universe.example", inst_cfg.endpoint
       unset_wrapper.endpoint = nil
       assert_equal "legacy.googleapis.com", inst_cfg.endpoint
     end
@@ -340,7 +340,7 @@ class TransparentParentConfigTest < Minitest::Spec
       Gapic::Rest::HttpBindingOverrideConfiguration.new(private_parent)
     )
     assert_nil via_v1.endpoint
-    assert_equal "public.tpc.example", via_v1.universe_domain
+    assert_equal "public.universe.example", via_v1.universe_domain
   end
 
   def test_basic_object_duck_type_immediate_and_grandparent
@@ -377,13 +377,13 @@ class TransparentParentConfigTest < Minitest::Spec
     end
 
     def valued_duck.universe_domain
-      "basic.tpc.example"
+      "basic.universe.example"
     end
 
     grandparent_valued = TransparentParentClientConfig.new(
       Gapic::Rest::HttpBindingOverrideConfiguration.new(valued_duck)
     )
-    assert_equal "basic.tpc.example", grandparent_valued.universe_domain
+    assert_equal "basic.universe.example", grandparent_valued.universe_domain
     assert_nil grandparent_valued.endpoint
   end
 
@@ -407,12 +407,12 @@ class TransparentParentConfigTest < Minitest::Spec
   def test_subclass_stacked_transparent_parents_and_nearest_ancestor_precedence
     subclass = Class.new Gapic::Rest::HttpBindingOverrideConfiguration
     sub_v1 = subclass.new @wrapper_config
-    assert_equal "tpc.example", TransparentParentClientConfig.new(sub_v1).universe_domain
+    assert_equal "myuniverse.example", TransparentParentClientConfig.new(sub_v1).universe_domain
 
     v1_outer = Gapic::Rest::HttpBindingOverrideConfiguration.new @wrapper_config
     v1_inner = Gapic::Rest::HttpBindingOverrideConfiguration.new v1_outer
     stacked_config = TransparentParentClientConfig.new v1_inner
-    assert_equal "tpc.example", stacked_config.universe_domain
+    assert_equal "myuniverse.example", stacked_config.universe_domain
     assert_equal :default, stacked_config.logger
 
     # A TransparentParent subclass defining an allowlisted attr shadows outer wrapper
@@ -420,9 +420,9 @@ class TransparentParentConfigTest < Minitest::Spec
       config_attr :universe_domain, nil, String, nil
     end
     shadowing_v1 = shadowing_class.new @wrapper_config
-    shadowing_v1.universe_domain = "shadow.tpc.example"
+    shadowing_v1.universe_domain = "shadow.universe.example"
     wrapped_shadow = Gapic::Rest::HttpBindingOverrideConfiguration.new shadowing_v1
-    assert_equal "shadow.tpc.example", TransparentParentClientConfig.new(wrapped_shadow).universe_domain
+    assert_equal "shadow.universe.example", TransparentParentClientConfig.new(wrapped_shadow).universe_domain
   end
 
   def test_transparent_parent_cycles_terminate
