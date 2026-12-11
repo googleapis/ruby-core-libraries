@@ -30,7 +30,7 @@ module Gapic
     #
     class HttpBindingOverrideConfiguration
       extend ::Gapic::Config
-      include ::Gapic::Config::TransparentParent
+      include ::Gapic::Config::PassThrough
 
       # @private
       # Overrides for http bindings for the RPC of the mixins for the given package.

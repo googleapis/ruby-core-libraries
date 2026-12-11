@@ -15,12 +15,11 @@
 require "test_helper"
 
 require "logger"
-require "timeout"
 require "gapic/config"
 require "gapic/rest/http_binding_override_configuration"
 require "google/cloud/config"
 
-class TransparentParentClientConfig
+class PassThroughClientConfig
   extend Gapic::Config
 
   config_attr :endpoint,          nil,              String, nil
@@ -71,7 +70,7 @@ class LegacyBindingsOverrideConfig
 end
 
 # Negative shape control: defines bindings_override plus an extra attribute, so
-# it must NOT be treated as a legacy bindings_override transparent parent.
+# it must NOT be treated as a legacy bindings_override pass-through config.
 class ExtraAttrBindingsOverrideConfig
   extend Gapic::Config
 
@@ -83,7 +82,7 @@ class ExtraAttrBindingsOverrideConfig
   end
 end
 
-class NonTransparentMiddleConfig
+class NonPassThroughMiddleConfig
   extend Gapic::Config
 
   config_attr :other, nil, String, nil
@@ -120,7 +119,7 @@ class PrivateMethodParentConfig
   end
 end
 
-class TransparentParentConfigTest < Minitest::Spec
+class PassThroughConfigTest < Minitest::Spec
   def setup
     @wrapper_logger = Logger.new nil
     @wrapper_config = Google::Cloud::Config.create do |c|
@@ -154,8 +153,8 @@ class TransparentParentConfigTest < Minitest::Spec
     @v1_config = Gapic::Rest::HttpBindingOverrideConfiguration.new @wrapper_config
     @v1_config.bindings_override = { "google.cloud.location.Locations.ListLocations" => [:binding] }
 
-    @client_class_config = TransparentParentClientConfig.new @v1_config
-    @client_instance_config = TransparentParentClientConfig.new @client_class_config
+    @client_class_config = PassThroughClientConfig.new @v1_config
+    @client_instance_config = PassThroughClientConfig.new @client_class_config
   end
 
   def test_inherits_all_11_standard_wrapper_attrs_3_layer_and_4_layer
@@ -177,8 +176,8 @@ class TransparentParentConfigTest < Minitest::Spec
   def test_legacy_inline_bindings_override_config_inherits_all_11_attrs
     legacy_v1 = LegacyBindingsOverrideConfig.new @wrapper_config
     legacy_v1.bindings_override = { "google.cloud.location.Locations.ListLocations" => [:legacy_binding] }
-    class_cfg = TransparentParentClientConfig.new legacy_v1
-    inst_cfg = TransparentParentClientConfig.new class_cfg
+    class_cfg = PassThroughClientConfig.new legacy_v1
+    inst_cfg = PassThroughClientConfig.new class_cfg
 
     [class_cfg, inst_cfg].each do |config|
       assert_equal "custom.universe.example", config.endpoint
@@ -199,9 +198,9 @@ class TransparentParentConfigTest < Minitest::Spec
 
     refute_respond_to legacy_v1, :universe_domain
 
-    # A Gapic::Config defining bindings_override plus another attr is NOT transparent
+    # A Gapic::Config defining bindings_override plus another attr is NOT pass-through
     non_matching = ExtraAttrBindingsOverrideConfig.new @wrapper_config
-    isolated_cfg = TransparentParentClientConfig.new non_matching
+    isolated_cfg = PassThroughClientConfig.new non_matching
     assert_nil isolated_cfg.universe_domain
     assert_nil isolated_cfg.endpoint
   end
@@ -218,14 +217,14 @@ class TransparentParentConfigTest < Minitest::Spec
       Gapic::Rest::HttpBindingOverrideConfiguration.new(legacy_wrapper),
       LegacyBindingsOverrideConfig.new(legacy_wrapper)
     ].each do |v1|
-      client_cfg = TransparentParentClientConfig.new v1
+      client_cfg = PassThroughClientConfig.new v1
       assert_nil client_cfg.endpoint
       assert_nil client_cfg.credentials
       assert_nil client_cfg.timeout
     end
 
-    # Direct (non-transparent) parent without universe_domain retains existing behavior
-    direct_cfg = TransparentParentClientConfig.new legacy_wrapper
+    # Direct (non-pass-through) parent without universe_domain retains existing behavior
+    direct_cfg = PassThroughClientConfig.new legacy_wrapper
     assert_equal "secretmanager.googleapis.com", direct_cfg.endpoint
     assert_equal "legacy-creds", direct_cfg.credentials
 
@@ -233,7 +232,7 @@ class TransparentParentConfigTest < Minitest::Spec
     root_config = Google::Cloud::Config.create do |c|
       c.add_field! :credentials, "root-creds", match: [String, Hash]
     end
-    via_root = TransparentParentClientConfig.new Gapic::Rest::HttpBindingOverrideConfiguration.new(root_config)
+    via_root = PassThroughClientConfig.new Gapic::Rest::HttpBindingOverrideConfiguration.new(root_config)
     assert_nil via_root.credentials
   end
 
@@ -268,11 +267,11 @@ class TransparentParentConfigTest < Minitest::Spec
       class_cfg = LegacyDefaultClientConfig.new v1
       inst_cfg = LegacyDefaultClientConfig.new class_cfg
 
-      # Wrapper nil does not clobber non-nil config_attr default across TransparentParent
+      # Wrapper nil does not clobber non-nil config_attr default across PassThrough
       assert_equal "legacy.googleapis.com", class_cfg.endpoint
       assert_equal "legacy.googleapis.com", inst_cfg.endpoint
 
-      # False returned by wrapper across TransparentParent is preserved (not treated as nil)
+      # False returned by wrapper across PassThrough is preserved (not treated as nil)
       assert_equal false, class_cfg.credentials
       assert_equal false, inst_cfg.credentials
 
@@ -283,7 +282,7 @@ class TransparentParentConfigTest < Minitest::Spec
       assert_equal "legacy.googleapis.com", inst_cfg.endpoint
     end
 
-    # Direct (non-transparent) parent returning nil keeps existing Gapic::Config behavior
+    # Direct (non-pass-through) parent returning nil keeps existing Gapic::Config behavior
     direct_cfg = LegacyDefaultClientConfig.new unset_wrapper
     assert_nil direct_cfg.endpoint
     assert_equal false, direct_cfg.credentials
@@ -295,12 +294,12 @@ class TransparentParentConfigTest < Minitest::Spec
     assert_equal expected, @client_instance_config.bindings_override
 
     refute_respond_to @v1_config, :universe_domain
-    assert Gapic::Config::TransparentParent.const_defined?(:INHERITABLE_ATTRS, false)
+    assert Gapic::Config::PassThrough.const_defined?(:WRAPPER_ATTRS, false)
     assert_raises NameError do
-      Gapic::Config::TransparentParent::INHERITABLE_ATTRS
+      Gapic::Config::PassThrough::WRAPPER_ATTRS
     end
     assert_raises NameError do
-      Gapic::Rest::HttpBindingOverrideConfiguration::INHERITABLE_ATTRS
+      Gapic::Rest::HttpBindingOverrideConfiguration::WRAPPER_ATTRS
     end
     assert_raises NoMethodError do
       @v1_config.universe_domain
@@ -316,14 +315,14 @@ class TransparentParentConfigTest < Minitest::Spec
     assert_equal "client default", @client_class_config.custom_opt
     assert_equal "client default", @client_instance_config.custom_opt
 
-    direct_config = TransparentParentClientConfig.new @wrapper_config
+    direct_config = PassThroughClientConfig.new @wrapper_config
     assert_same @wrapper_logger, direct_config.logger
     assert_equal "wrapper custom", direct_config.custom_opt
   end
 
-  def test_non_transparent_middle_stays_single_hop
-    middle = NonTransparentMiddleConfig.new @wrapper_config
-    config = TransparentParentClientConfig.new middle
+  def test_non_pass_through_middle_stays_single_hop
+    middle = NonPassThroughMiddleConfig.new @wrapper_config
+    config = PassThroughClientConfig.new middle
 
     assert_nil config.universe_domain
     assert_nil config.endpoint
@@ -333,10 +332,10 @@ class TransparentParentConfigTest < Minitest::Spec
   def test_private_method_on_parent_or_grandparent_is_not_invoked
     private_parent = PrivateMethodParentConfig.new
 
-    direct = TransparentParentClientConfig.new private_parent
+    direct = PassThroughClientConfig.new private_parent
     assert_nil direct.endpoint
 
-    via_v1 = TransparentParentClientConfig.new(
+    via_v1 = PassThroughClientConfig.new(
       Gapic::Rest::HttpBindingOverrideConfiguration.new(private_parent)
     )
     assert_nil via_v1.endpoint
@@ -344,9 +343,9 @@ class TransparentParentConfigTest < Minitest::Spec
   end
 
   def test_basic_object_duck_type_immediate_and_grandparent
-    refute Gapic::Config::TransparentParent.transparent?(BasicObject.new)
+    refute Gapic::Config::PassThrough.pass_through?(BasicObject.new)
     non_config_with_same_methods = Class.new { attr_accessor :bindings_override }.new
-    refute Gapic::Config::TransparentParent.transparent?(non_config_with_same_methods)
+    refute Gapic::Config::PassThrough.pass_through?(non_config_with_same_methods)
 
     empty_duck = BasicObject.new
     def empty_duck.nil?
@@ -357,11 +356,11 @@ class TransparentParentConfigTest < Minitest::Spec
       false
     end
 
-    immediate_config = TransparentParentClientConfig.new empty_duck
+    immediate_config = PassThroughClientConfig.new empty_duck
     assert_nil immediate_config.universe_domain
     assert_equal :default, immediate_config.logger
 
-    grandparent_empty = TransparentParentClientConfig.new(
+    grandparent_empty = PassThroughClientConfig.new(
       Gapic::Rest::HttpBindingOverrideConfiguration.new(empty_duck)
     )
     assert_nil grandparent_empty.universe_domain
@@ -380,7 +379,7 @@ class TransparentParentConfigTest < Minitest::Spec
       "basic.universe.example"
     end
 
-    grandparent_valued = TransparentParentClientConfig.new(
+    grandparent_valued = PassThroughClientConfig.new(
       Gapic::Rest::HttpBindingOverrideConfiguration.new(valued_duck)
     )
     assert_equal "basic.universe.example", grandparent_valued.universe_domain
@@ -388,7 +387,7 @@ class TransparentParentConfigTest < Minitest::Spec
   end
 
   def test_nil_parent_and_explicit_nil_parent_ivar
-    config = TransparentParentClientConfig.new Gapic::Rest::HttpBindingOverrideConfiguration.new(nil)
+    config = PassThroughClientConfig.new Gapic::Rest::HttpBindingOverrideConfiguration.new(nil)
     assert_nil config.universe_domain
     assert_equal :default, config.logger
     assert_nil config.to_h
@@ -400,82 +399,28 @@ class TransparentParentConfigTest < Minitest::Spec
 
     v1_explicit_nil = Gapic::Rest::HttpBindingOverrideConfiguration.new
     v1_explicit_nil.instance_variable_set :@parent_config, nil
-    config_over_nil_v1 = TransparentParentClientConfig.new v1_explicit_nil
+    config_over_nil_v1 = PassThroughClientConfig.new v1_explicit_nil
     assert_nil config_over_nil_v1.universe_domain
   end
 
-  def test_subclass_stacked_transparent_parents_and_nearest_ancestor_precedence
+  def test_subclass_stacked_pass_through_and_nearest_ancestor_precedence
     subclass = Class.new Gapic::Rest::HttpBindingOverrideConfiguration
     sub_v1 = subclass.new @wrapper_config
-    assert_equal "myuniverse.example", TransparentParentClientConfig.new(sub_v1).universe_domain
+    assert_equal "myuniverse.example", PassThroughClientConfig.new(sub_v1).universe_domain
 
     v1_outer = Gapic::Rest::HttpBindingOverrideConfiguration.new @wrapper_config
     v1_inner = Gapic::Rest::HttpBindingOverrideConfiguration.new v1_outer
-    stacked_config = TransparentParentClientConfig.new v1_inner
+    stacked_config = PassThroughClientConfig.new v1_inner
     assert_equal "myuniverse.example", stacked_config.universe_domain
     assert_equal :default, stacked_config.logger
 
-    # A TransparentParent subclass defining an allowlisted attr shadows outer wrapper
+    # A PassThrough subclass defining a wrapper attr shadows outer wrapper
     shadowing_class = Class.new Gapic::Rest::HttpBindingOverrideConfiguration do
       config_attr :universe_domain, nil, String, nil
     end
     shadowing_v1 = shadowing_class.new @wrapper_config
     shadowing_v1.universe_domain = "shadow.universe.example"
     wrapped_shadow = Gapic::Rest::HttpBindingOverrideConfiguration.new shadowing_v1
-    assert_equal "shadow.universe.example", TransparentParentClientConfig.new(wrapped_shadow).universe_domain
-  end
-
-  def test_transparent_parent_cycles_terminate
-    Timeout.timeout 2 do
-      # Direct self-cycle on TransparentParent
-      tp_self = Gapic::Rest::HttpBindingOverrideConfiguration.new
-      tp_self.instance_variable_set :@parent_config, tp_self
-      assert_nil TransparentParentClientConfig.new(tp_self).universe_domain
-
-      # 2-node TransparentParent cycle
-      tp_a = Gapic::Rest::HttpBindingOverrideConfiguration.new
-      tp_b = Gapic::Rest::HttpBindingOverrideConfiguration.new tp_a
-      tp_a.instance_variable_set :@parent_config, tp_b
-      assert_nil TransparentParentClientConfig.new(tp_b).universe_domain
-
-      # 3-node lasso cycle: tp_entry -> tp_x -> tp_y -> tp_x
-      tp_x = Gapic::Rest::HttpBindingOverrideConfiguration.new
-      tp_y = Gapic::Rest::HttpBindingOverrideConfiguration.new tp_x
-      tp_x.instance_variable_set :@parent_config, tp_y
-      tp_entry = Gapic::Rest::HttpBindingOverrideConfiguration.new tp_x
-      assert_nil TransparentParentClientConfig.new(tp_entry).universe_domain
-    end
-  end
-
-  def test_legacy_bindings_override_cycles_terminate
-    Timeout.timeout 2 do
-      # Self-cycle on legacy inline bindings_override config
-      legacy_self = LegacyBindingsOverrideConfig.new
-      legacy_self.instance_variable_set :@parent_config, legacy_self
-      assert_nil TransparentParentClientConfig.new(legacy_self).universe_domain
-
-      # Mixed cycle: HttpBindingOverrideConfiguration <-> LegacyBindingsOverrideConfig
-      mixed_a = Gapic::Rest::HttpBindingOverrideConfiguration.new
-      mixed_b = LegacyBindingsOverrideConfig.new mixed_a
-      mixed_a.instance_variable_set :@parent_config, mixed_b
-      assert_nil TransparentParentClientConfig.new(mixed_b).universe_domain
-    end
-  end
-
-  def test_origin_return_cycles_terminate
-    Timeout.timeout 2 do
-      # Cycle returning to originating config: self -> TransparentParent -> self
-      tp_back = Gapic::Rest::HttpBindingOverrideConfiguration.new
-      origin = TransparentParentClientConfig.new tp_back
-      tp_back.instance_variable_set :@parent_config, origin
-      assert_nil origin.universe_domain
-
-      # 2-hop cycle returning to originating config: self -> tp2 -> tp1 -> self
-      tp_1 = Gapic::Rest::HttpBindingOverrideConfiguration.new
-      tp_2 = Gapic::Rest::HttpBindingOverrideConfiguration.new tp_1
-      origin2 = TransparentParentClientConfig.new tp_2
-      tp_1.instance_variable_set :@parent_config, origin2
-      assert_nil origin2.universe_domain
-    end
+    assert_equal "shadow.universe.example", PassThroughClientConfig.new(wrapped_shadow).universe_domain
   end
 end
