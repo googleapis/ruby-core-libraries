@@ -1,5 +1,11 @@
 # Release History
 
+### 1.6.4 (2026-12-11)
+
+#### Bug Fixes
+
+* inherit wrapper config across bindings_override configs ([#114](https://github.com/googleapis/ruby-core-libraries/issues/114)) 
+
 ### 1.6.3 (2026-12-08)
 
 #### Bug Fixes
